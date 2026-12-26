@@ -38,7 +38,7 @@ public class Product {
     private Integer stock;
 
     protected Product() {
-        // Exigido pelo Hibernate; invariantes são aplicadas em create/update.
+        // Required by Hibernate; invariants are applied in create/update.
     }
 
     private Product(String name, String description, BigDecimal price, Integer stock) {
