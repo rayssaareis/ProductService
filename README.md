@@ -3,6 +3,10 @@
 ProductService is a Spring Boot backend for product management, developed as a
 professional Java backend portfolio project.
 
+It provides a versioned REST CRUD API for products, persists data in PostgreSQL
+with versioned Flyway migrations, validates input at the API boundary and in
+the domain, and returns errors using RFC 9457 `ProblemDetail` responses.
+
 ## Technology stack
 
 - Java 25
@@ -10,20 +14,23 @@ professional Java backend portfolio project.
 - Maven Wrapper 3.10.2
 - PostgreSQL
 - Spring Data JPA / Hibernate
+- Bean Validation
+- Flyway
 - Lombok
 
 ## Prerequisites
 
 - JDK 25 (Temurin is recommended)
 - PowerShell on Windows, or an equivalent shell
-- PostgreSQL for running the application and integration tests
+- PostgreSQL 18 (or a compatible PostgreSQL version) running locally or
+  reachable through a connection URL
 
 Java 25 is the minimum version required by the build. The Maven Enforcer rule
 uses the range `[25,)`, so newer compatible JDK versions are also accepted.
 Compiling the project only requires a compatible JDK; a running database is not
 required for compilation.
 
-## Run with Java 25 on Windows
+## Configure Java 25 on Windows
 
 No permanent Windows environment variable change is required. Configure
 `JAVA_HOME` for the current PowerShell session only:
@@ -51,6 +58,37 @@ Get-ChildItem "C:\Program Files\Eclipse Adoptium" -Directory
 where.exe java
 ```
 
+## Database setup
+
+The application uses these environment variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PRODUCT_DB_URL` | `jdbc:postgresql://localhost:5432/product_service` | Application database JDBC URL |
+| `PRODUCT_DB_USERNAME` | `postgres` | Database user |
+| `PRODUCT_DB_PASSWORD` | empty | Database password (never commit a real value) |
+| `PRODUCT_TEST_DB_URL` | `jdbc:postgresql://localhost:5432/product_service_test` | Test database JDBC URL |
+
+Create the databases once in your local PostgreSQL instance:
+
+```powershell
+psql -U postgres -c "CREATE DATABASE product_service;"
+psql -U postgres -c "CREATE DATABASE product_service_test;"
+```
+
+Configure credentials for the current PowerShell session only:
+
+```powershell
+$env:PRODUCT_DB_USERNAME = "postgres"
+$env:PRODUCT_DB_PASSWORD = "<your-local-postgres-password>"
+```
+
+Flyway creates and updates the `products` table on startup from
+`src/main/resources/db/migration`. Hibernate runs with `ddl-auto=validate`, so
+the schema must come from migrations. No credentials or local configuration
+files are committed to this repository; `.env` and
+`application-local.properties` are gitignored.
+
 ## Build
 
 ```powershell
@@ -62,15 +100,148 @@ and fails with an actionable message when it is not.
 
 ## Tests
 
+With the database environment variables configured as shown above:
+
 ```powershell
 .\mvnw.cmd -B test
 ```
 
-The current test suite includes a Spring context test that requires datasource
-configuration. It fails until the persistence configuration is implemented.
-Unit and web slice tests will be added incrementally.
+The suite contains:
 
-## Configuration
+- domain unit tests for product invariants;
+- service unit tests with a mocked repository;
+- web slice tests for HTTP status, JSON responses, validation and error
+  handling;
+- integration tests covering the full CRUD flow against the local
+  `product_service_test` database with Flyway and Hibernate validation.
 
-No credentials are committed to this repository. Database configuration will
-be provided through environment variables or local, gitignored files.
+Integration tests require the test database to exist. Docker is not required.
+
+## Run the application
+
+With Java 25 and the database environment variables configured:
+
+```powershell
+.\mvnw.cmd -B spring-boot:run
+```
+
+The application starts on port 8080 by default. Flyway applies pending
+migrations automatically on startup.
+
+## API endpoints
+
+Base path: `/api/v1/products`.
+
+| Method | Path | Description | Success |
+|---|---|---|---|
+| `POST` | `/api/v1/products` | Create a product | `201 Created`, `Location` header and product body |
+| `GET` | `/api/v1/products/{id}` | Find a product by ID | `200 OK` and product body |
+| `PUT` | `/api/v1/products/{id}` | Replace a product completely | `200 OK` and updated product body |
+| `DELETE` | `/api/v1/products/{id}` | Delete a product | `204 No Content` |
+
+### Product fields
+
+| Field | Type | Validation |
+|---|---|---|
+| `name` | string | Required, not blank, at most 100 characters |
+| `description` | string or null | At most 500 characters |
+| `price` | decimal | Required, at least `0.01`, at most 8 integer digits and 2 decimal places |
+| `stock` | integer | Required, zero or greater |
+
+Unknown JSON fields are rejected.
+
+### Examples
+
+Create:
+
+```powershell
+curl.exe -i -X POST "http://localhost:8080/api/v1/products" `
+  -H "Content-Type: application/json" `
+  -d '{"name":"Keyboard","description":"Mechanical keyboard","price":199.90,"stock":10}'
+```
+
+Find:
+
+```powershell
+curl.exe -i "http://localhost:8080/api/v1/products/1"
+```
+
+Update:
+
+```powershell
+curl.exe -i -X PUT "http://localhost:8080/api/v1/products/1" `
+  -H "Content-Type: application/json" `
+  -d '{"name":"Mechanical Keyboard","description":"Updated","price":249.50,"stock":7}'
+```
+
+Delete:
+
+```powershell
+curl.exe -i -X DELETE "http://localhost:8080/api/v1/products/1"
+```
+
+### Error responses
+
+Errors use `application/problem+json` with RFC 9457 fields (`status`, `title`,
+`detail`, `instance`). Validation failures return `400` and include an `errors`
+array with field names and messages. Not-found resources return `404`, malformed
+or invalid input returns `400`, domain invariant failures return `422`, and
+integrity conflicts return `409`. Unexpected failures return `500` with a
+generic message; stack traces and database details are not exposed to clients.
+
+Example validation error:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Validation failed",
+  "status": 400,
+  "detail": "One or more fields are invalid",
+  "instance": "/api/v1/products",
+  "errors": [
+    {"field": "name", "message": "must not be blank"},
+    {"field": "price", "message": "must be greater than or equal to 0.01"}
+  ]
+}
+```
+
+## Architecture
+
+```text
+com.rayssa.product_service
+├── api
+│   ├── ProductController.java
+│   ├── ApiExceptionHandler.java
+│   └── dto
+│       ├── CreateProductRequest.java
+│       ├── UpdateProductRequest.java
+│       └── ProductResponse.java
+├── application
+│   └── ProductService.java
+├── domain
+│   ├── Product.java
+│   └── exception
+│       ├── InvalidProductException.java
+│       └── ProductNotFoundException.java
+└── infrastructure
+    └── persistence
+        └── ProductRepository.java
+```
+
+- `api` handles HTTP, DTO validation and error translation.
+- `application` coordinates transactions and use cases.
+- `domain` holds the `Product` entity and its invariants; it does not depend on
+  HTTP or Spring Data.
+- `infrastructure` contains the Spring Data JPA repository.
+
+## Security notes
+
+- This project currently has no authentication or authorization. It is intended
+  for local development and study; do not expose it publicly as-is.
+- Database credentials are supplied through environment variables and are not
+  committed.
+- Input is validated with Bean Validation and domain invariants; JPA uses
+  parameterized persistence, and error responses avoid exposing internal
+  details.
+- Rate limiting, CORS policy, authentication and production hardening are
+  outside the current scope.
