@@ -1,5 +1,6 @@
 package com.rayssa.product_service.application;
 
+import com.rayssa.product_service.application.exception.InvalidPaginationException;
 import com.rayssa.product_service.domain.Product;
 import com.rayssa.product_service.domain.exception.InvalidProductException;
 import com.rayssa.product_service.domain.exception.ProductNotFoundException;
@@ -10,8 +11,14 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -55,6 +62,67 @@ class ProductServiceTest {
                 .hasMessage("price must be greater than zero");
 
         verify(productRepository, never()).save(any());
+    }
+
+    @Test
+    void listReturnsRepositoryPageWithRequestedPageAndIdOrder() {
+        Page<Product> expected = new PageImpl<>(
+                List.of(Product.create("Mouse", null, BigDecimal.TEN, 1)),
+                PageRequest.of(1, 10),
+                11
+        );
+        when(productRepository.findAll(any(Pageable.class))).thenReturn(expected);
+
+        Page<Product> result = productService.list(1, 10);
+
+        ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
+        verify(productRepository).findAll(captor.capture());
+        Pageable pageable = captor.getValue();
+
+        assertThat(result).isSameAs(expected);
+        assertThat(pageable.getPageNumber()).isEqualTo(1);
+        assertThat(pageable.getPageSize()).isEqualTo(10);
+        assertThat(pageable.getSort()).isEqualTo(Sort.by(Sort.Direction.ASC, "id"));
+    }
+
+    @Test
+    void listAcceptsMaximumPageSize() {
+        when(productRepository.findAll(any(Pageable.class)))
+                .thenReturn(Page.empty(PageRequest.of(0, 100)));
+
+        Page<Product> result = productService.list(0, 100);
+
+        ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
+        verify(productRepository).findAll(captor.capture());
+        assertThat(captor.getValue().getPageSize()).isEqualTo(100);
+        assertThat(result.getContent()).isEmpty();
+    }
+
+    @Test
+    void listRejectsNegativePage() {
+        assertThatThrownBy(() -> productService.list(-1, 20))
+                .isInstanceOf(InvalidPaginationException.class)
+                .hasMessage("Parameter 'page' must be greater than or equal to 0");
+
+        verify(productRepository, never()).findAll(any(Pageable.class));
+    }
+
+    @Test
+    void listRejectsSizeBelowOne() {
+        assertThatThrownBy(() -> productService.list(0, 0))
+                .isInstanceOf(InvalidPaginationException.class)
+                .hasMessage("Parameter 'size' must be between 1 and 100");
+
+        verify(productRepository, never()).findAll(any(Pageable.class));
+    }
+
+    @Test
+    void listRejectsSizeAboveMaximum() {
+        assertThatThrownBy(() -> productService.list(0, 101))
+                .isInstanceOf(InvalidPaginationException.class)
+                .hasMessage("Parameter 'size' must be between 1 and 100");
+
+        verify(productRepository, never()).findAll(any(Pageable.class));
     }
 
     @Test

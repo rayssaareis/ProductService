@@ -1,5 +1,6 @@
 package com.rayssa.product_service.api;
 
+import com.rayssa.product_service.application.exception.InvalidPaginationException;
 import com.rayssa.product_service.domain.exception.InvalidProductException;
 import com.rayssa.product_service.domain.exception.ProductNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,6 +42,11 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(InvalidProductException.class)
     public ResponseEntity<Object> handleInvalidProduct(InvalidProductException exception, HttpServletRequest request) {
         return problem(HttpStatus.UNPROCESSABLE_CONTENT, "Invalid product", exception.getMessage(), request.getRequestURI());
+    }
+
+    @ExceptionHandler(InvalidPaginationException.class)
+    public ResponseEntity<Object> handleInvalidPagination(InvalidPaginationException exception, HttpServletRequest request) {
+        return problem(HttpStatus.BAD_REQUEST, "Invalid pagination parameters", exception.getMessage(), request.getRequestURI());
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

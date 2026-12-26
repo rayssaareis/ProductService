@@ -1,6 +1,7 @@
 package com.rayssa.product_service.api;
 
 import com.rayssa.product_service.application.ProductService;
+import com.rayssa.product_service.application.exception.InvalidPaginationException;
 import com.rayssa.product_service.domain.Product;
 import com.rayssa.product_service.domain.exception.InvalidProductException;
 import com.rayssa.product_service.domain.exception.ProductNotFoundException;
@@ -9,12 +10,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
@@ -126,6 +130,104 @@ class ProductControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.title").value("Malformed request"));
+
+        verifyNoInteractions(productService);
+    }
+
+    @Test
+    void listReturnsDefaultPage() throws Exception {
+        Product first = productWithId(1L, "Keyboard", "Mechanical keyboard", "199.90", 10);
+        Product second = productWithId(2L, "Mouse", null, "50.00", 3);
+        when(productService.list(0, 20))
+                .thenReturn(new PageImpl<>(List.of(first, second), PageRequest.of(0, 20), 2));
+
+        mockMvc.perform(get("/api/v1/products"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.content.length()").value(2))
+                .andExpect(jsonPath("$.content[0].id").value(1))
+                .andExpect(jsonPath("$.content[0].name").value("Keyboard"))
+                .andExpect(jsonPath("$.content[1].id").value(2))
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.totalPages").value(1));
+
+        verify(productService).list(0, 20);
+    }
+
+    @Test
+    void listReturnsRequestedPageMetadata() throws Exception {
+        Product first = productWithId(5L, "Monitor", "27-inch", "1200.00", 4);
+        Product second = productWithId(6L, "Headset", "Stereo", "89.90", 6);
+        when(productService.list(1, 2))
+                .thenReturn(new PageImpl<>(List.of(first, second), PageRequest.of(1, 2), 5));
+
+        mockMvc.perform(get("/api/v1/products")
+                        .param("page", "1")
+                        .param("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(2))
+                .andExpect(jsonPath("$.content[0].id").value(5))
+                .andExpect(jsonPath("$.content[0].name").value("Monitor"))
+                .andExpect(jsonPath("$.content[1].id").value(6))
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.size").value(2))
+                .andExpect(jsonPath("$.totalElements").value(5))
+                .andExpect(jsonPath("$.totalPages").value(3));
+
+        verify(productService).list(1, 2);
+    }
+
+    @Test
+    void listReturnsEmptyPageWhenBeyondLastPage() throws Exception {
+        when(productService.list(5, 10))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(5, 10), 25));
+
+        mockMvc.perform(get("/api/v1/products")
+                        .param("page", "5")
+                        .param("size", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isEmpty())
+                .andExpect(jsonPath("$.page").value(5))
+                .andExpect(jsonPath("$.size").value(10))
+                .andExpect(jsonPath("$.totalElements").value(25))
+                .andExpect(jsonPath("$.totalPages").value(3));
+    }
+
+    @Test
+    void listRejectsInvalidPaginationWithProblemDetail() throws Exception {
+        when(productService.list(-1, 20))
+                .thenThrow(new InvalidPaginationException("Parameter 'page' must be greater than or equal to 0"));
+
+        mockMvc.perform(get("/api/v1/products").param("page", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.title").value("Invalid pagination parameters"))
+                .andExpect(jsonPath("$.detail").value("Parameter 'page' must be greater than or equal to 0"))
+                .andExpect(jsonPath("$.instance").value("/api/v1/products"));
+    }
+
+    @Test
+    void listRejectsOversizedPageWithProblemDetail() throws Exception {
+        when(productService.list(0, 101))
+                .thenThrow(new InvalidPaginationException("Parameter 'size' must be between 1 and 100"));
+
+        mockMvc.perform(get("/api/v1/products").param("size", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Invalid pagination parameters"))
+                .andExpect(jsonPath("$.detail").value("Parameter 'size' must be between 1 and 100"));
+    }
+
+    @Test
+    void listReturnsBadRequestWhenPaginationParameterIsNotNumeric() throws Exception {
+        mockMvc.perform(get("/api/v1/products").param("page", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Invalid request parameter"))
+                .andExpect(jsonPath("$.detail").value("Parameter 'page' has an invalid value"));
 
         verifyNoInteractions(productService);
     }

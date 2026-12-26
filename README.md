@@ -3,9 +3,10 @@
 ProductService is a Spring Boot backend for product management, developed as a
 professional Java backend portfolio project.
 
-It provides a versioned REST CRUD API for products, persists data in PostgreSQL
-with versioned Flyway migrations, validates input at the API boundary and in
-the domain, and returns errors using RFC 9457 `ProblemDetail` responses.
+It provides a versioned REST API for products with CRUD operations and
+paginated listing, persists data in PostgreSQL with versioned Flyway
+migrations, validates input at the API boundary and in the domain, and returns
+errors using RFC 9457 `ProblemDetail` responses.
 
 ## Technology stack
 
@@ -109,11 +110,13 @@ With the database environment variables configured as shown above:
 The suite contains:
 
 - domain unit tests for product invariants;
-- service unit tests with a mocked repository;
-- web slice tests for HTTP status, JSON responses, validation and error
-  handling;
-- integration tests covering the full CRUD flow against the local
-  `product_service_test` database with Flyway and Hibernate validation.
+- service unit tests with a mocked repository, including pagination limits and
+  ordering;
+- web slice tests for HTTP status, JSON responses, validation, pagination and
+  error handling;
+- integration tests covering the full CRUD flow and paginated listing against
+  the local `product_service_test` database with Flyway and Hibernate
+  validation.
 
 Integration tests require the test database to exist. Docker is not required.
 
@@ -135,9 +138,44 @@ Base path: `/api/v1/products`.
 | Method | Path | Description | Success |
 |---|---|---|---|
 | `POST` | `/api/v1/products` | Create a product | `201 Created`, `Location` header and product body |
+| `GET` | `/api/v1/products` | List products (paginated) | `200 OK` and page body |
 | `GET` | `/api/v1/products/{id}` | Find a product by ID | `200 OK` and product body |
 | `PUT` | `/api/v1/products/{id}` | Replace a product completely | `200 OK` and updated product body |
 | `DELETE` | `/api/v1/products/{id}` | Delete a product | `204 No Content` |
+
+### Listing products
+
+`GET /api/v1/products` returns products ordered by `id` ascending.
+
+| Query parameter | Default | Constraints |
+|---|---|---|
+| `page` | `0` | Zero-based page index, at least `0` |
+| `size` | `20` | Between `1` and `100` |
+
+Example response:
+
+```json
+{
+  "content": [
+    {
+      "id": 1,
+      "name": "Keyboard",
+      "description": "Mechanical keyboard",
+      "price": 199.90,
+      "stock": 10
+    }
+  ],
+  "page": 0,
+  "size": 20,
+  "totalElements": 1,
+  "totalPages": 1
+}
+```
+
+Requesting a page beyond the last page returns `200 OK` with an empty
+`content` array and the real totals. Invalid `page` or `size` values return
+`400 Bad Request` with a `ProblemDetail` body; non-numeric values use the same
+status.
 
 ### Product fields
 
@@ -158,6 +196,12 @@ Create:
 curl.exe -i -X POST "http://localhost:8080/api/v1/products" `
   -H "Content-Type: application/json" `
   -d '{"name":"Keyboard","description":"Mechanical keyboard","price":199.90,"stock":10}'
+```
+
+List:
+
+```powershell
+curl.exe -i "http://localhost:8080/api/v1/products?page=0&size=20"
 ```
 
 Find:
@@ -184,10 +228,12 @@ curl.exe -i -X DELETE "http://localhost:8080/api/v1/products/1"
 
 Errors use `application/problem+json` with RFC 9457 fields (`status`, `title`,
 `detail`, `instance`). Validation failures return `400` and include an `errors`
-array with field names and messages. Not-found resources return `404`, malformed
-or invalid input returns `400`, domain invariant failures return `422`, and
-integrity conflicts return `409`. Unexpected failures return `500` with a
-generic message; stack traces and database details are not exposed to clients.
+array with field names and messages. Invalid pagination parameters return
+`400` with title `Invalid pagination parameters`. Not-found resources return
+`404`, malformed or invalid input returns `400`, domain invariant failures
+return `422`, and integrity conflicts return `409`. Unexpected failures return
+`500` with a generic message; stack traces and database details are not exposed
+to clients.
 
 Example validation error:
 
@@ -215,9 +261,12 @@ com.rayssa.product_service
 │   └── dto
 │       ├── CreateProductRequest.java
 │       ├── UpdateProductRequest.java
-│       └── ProductResponse.java
+│       ├── ProductResponse.java
+│       └── PageResponse.java
 ├── application
-│   └── ProductService.java
+│   ├── ProductService.java
+│   └── exception
+│       └── InvalidPaginationException.java
 ├── domain
 │   ├── Product.java
 │   └── exception
