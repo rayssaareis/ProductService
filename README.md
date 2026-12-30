@@ -5,8 +5,9 @@ professional Java backend portfolio project.
 
 It provides a versioned REST API for products with CRUD operations and
 paginated listing, persists data in PostgreSQL with versioned Flyway
-migrations, validates input at the API boundary and in the domain, and returns
-errors using RFC 9457 `ProblemDetail` responses.
+migrations, validates input at the API boundary and in the domain, returns
+errors using RFC 9457 `ProblemDetail` responses, and exposes OpenAPI 3.1
+documentation with Swagger UI.
 
 ## Technology stack
 
@@ -17,6 +18,7 @@ errors using RFC 9457 `ProblemDetail` responses.
 - Spring Data JPA / Hibernate
 - Bean Validation
 - Flyway
+- springdoc-openapi 3.3.1 (OpenAPI 3.1 and Swagger UI)
 - Lombok
 
 ## Prerequisites
@@ -116,9 +118,51 @@ The suite contains:
   error handling;
 - integration tests covering the full CRUD flow and paginated listing against
   the local `product_service_test` database with Flyway and Hibernate
-  validation.
+  validation;
+- OpenAPI integration tests for the generated JSON/YAML documents and Swagger
+  UI.
 
 Integration tests require the test database to exist. Docker is not required.
+
+## Continuous integration
+
+The GitHub Actions workflow in `.github/workflows/ci.yml` runs on pushes to
+`main`, on pull requests targeting `main`, and on manual dispatch. The `build`
+job runs on `ubuntu-latest` and:
+
+- checks out the repository and installs Temurin JDK 25 with Maven caching;
+- starts a `postgres:18` service container with the `product_service_test`
+  database and waits for it to become healthy;
+- runs `./mvnw -B clean verify` with the test database environment variables.
+
+The PostgreSQL credentials in the workflow are ephemeral values for the CI
+service container only. No repository secrets are required. The workflow is
+validated when it runs on GitHub; it cannot be executed by the local Maven
+build.
+
+## API documentation (OpenAPI and Swagger)
+
+With the application running locally, the API documentation is available at:
+
+| Resource | URL |
+|---|---|
+| Swagger UI | `http://localhost:8080/swagger-ui/index.html` |
+| OpenAPI JSON | `http://localhost:8080/v3/api-docs` |
+| OpenAPI YAML | `http://localhost:8080/v3/api-docs.yaml` |
+
+The specification is generated from the controllers, DTOs and annotations, and
+documents endpoints, pagination parameters, schemas and `ProblemDetail` error
+responses. These endpoints are enabled by default for local development and
+have no authentication, like the rest of the current API. To disable them in
+an exposed environment, set:
+
+```properties
+springdoc.api-docs.enabled=false
+springdoc.swagger-ui.enabled=false
+```
+
+or the equivalent environment variables `SPRINGDOC_API_DOCS_ENABLED=false` and
+`SPRINGDOC_SWAGGER_UI_ENABLED=false`.
 
 ## Run the application
 
@@ -258,6 +302,7 @@ com.rayssa.product_service
 ├── api
 │   ├── ProductController.java
 │   ├── ApiExceptionHandler.java
+│   ├── OpenApiConfig.java
 │   └── dto
 │       ├── CreateProductRequest.java
 │       ├── UpdateProductRequest.java
@@ -292,5 +337,8 @@ com.rayssa.product_service
 - Input is validated with Bean Validation and domain invariants; JPA uses
   parameterized persistence, and error responses avoid exposing internal
   details.
+- Pagination size is capped at 100 and ordered only by the fixed `id` field.
+- OpenAPI/Swagger endpoints are enabled for local development; disable them in
+  exposed environments.
 - Rate limiting, CORS policy, authentication and production hardening are
   outside the current scope.
